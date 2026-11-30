@@ -1,0 +1,33 @@
+# Rilascio mixtape: domenica 6 dicembre 2026 alle 16:00 CET (15:00 UTC).
+# Sblocca la sezione mixtape nell'header e triggera il deploy.
+
+name: Release mixtape
+
+on:
+  schedule:
+    - cron: '0 15 6 12 *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Unhide mixtape nav
+        run: |
+          sed -i 's/<!-- RELEASE:START//' index.html
+          sed -i 's/RELEASE:END -->//' index.html
+
+      - name: Commit and push
+        run: |
+          git config user.name "walter-algorave"
+          git config user.email "walteragnetis@gmail.com"
+          git add index.html
+          git diff --cached --quiet && echo "Already released" && exit 0
+          git commit -m "Update release"
+          git push
