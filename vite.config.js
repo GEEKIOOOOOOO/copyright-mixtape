@@ -1,6 +1,8 @@
 import { defineConfig } from 'vite';
+import { audioMeta } from './audio-meta.js';
+import { AUDIO_DIR } from './src/config.js';
 
-// https://vitejs.dev/guide/static-deploy#github-pages
 export default defineConfig({
-  base: './',
+  base: './',   // percorsi relativi: funziona su qualsiasi dominio
+  plugins: [audioMeta(AUDIO_DIR)],
 });

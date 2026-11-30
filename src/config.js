@@ -1,140 +1,102 @@
-// =============================================================
-//  Configurazione globale — tutti i parametri si regolano da qui.
-// =============================================================
+// Parametri del sito. Le funzioni usano windowWidth/windowHeight: vanno chiamate dopo il setup.
 
-// --- Aspetto ASCII ---
-const FONT_SIZE   = 9;                   // dimensione carattere ASCII 3D: più piccolo = più dettaglio
-const MANIFESTO_FONT_SIZE_DESKTOP = 20;  // dimensione carattere del manifesto su desktop
-// Su desktop (≥800px) restituisce 20 (invariato). Su mobile riduce per leggibilità.
-function getManifestoFontSize() {
-  if (typeof windowWidth === 'undefined') return MANIFESTO_FONT_SIZE_DESKTOP;
-  if (windowWidth >= 800) return MANIFESTO_FONT_SIZE_DESKTOP;
-  // Scala lineare: 14px a 360px, 18px a 600px
-  return Math.round(14 + (windowWidth - 360) / (600 - 360) * 4);
+// Cartella degli mp3 in public/. Titoli e ordine vengono dai tag (audio-meta.js).
+export const AUDIO_DIR = 'assets/audio';
+
+export const CHAR_COLOR = 26;    // #1a1a1a, come --ink in index.html
+export const BG_COLOR   = 255;   // come --paper in index.html
+export const SPIN_SPEED = 0.4;   // rad/s
+
+// Sotto questa larghezza, layout da telefono. L'header ha un suo @media a 600px.
+const COMPACT_MAX_WIDTH = 800;
+function isCompact() {
+  return windowWidth < COMPACT_MAX_WIDTH;
 }
-const CHAR_COLOR  = '#1a1a1a';          // colore dei caratteri (nero su bianco)
-const BG_COLOR    = 255;                 // sfondo bianco
-const SPIN_SPEED  = 0.4;                 // velocità di rotazione in radianti AL SECONDO (costante, indipendente dagli fps)
 
-// Rampa di luminosità ordinata per densità del glifo: da scuro (spazio) a chiaro (@).
-// Più glifi = passaggi tonali più fini e variegati (non più quasi solo '@').
-const RAMP        = ' .:-=+*cvxznoaeJCQ0OZmwpdb#W&8%B@';
+// Il font dei testi è --font-text in index.html; l'arte ASCII resta monospace.
+export const ASCII_FONT = 'monospace';
+export const FONT_SIZE  = 9;   // px, arte ASCII: più piccolo = più dettaglio
 
-// Tone-mapping: rimappa la luminanza campionata per distribuire l'istogramma
-// su tutta la rampa, invece di farlo accumulare sull'ultimo carattere.
-const BLACK_LEVEL = 0.05;   // sotto questo livello -> spazio (taglio dei neri)
-const WHITE_LEVEL = 0.73;   // sopra questo livello -> glifo più chiaro (taglio dei bianchi): solo i nuclei più luminosi clippano a @, la fascia sotto sfuma sui glifi densi (%B8&W#) -> gradiente = volume 3D. Le linee interne restano fuori (le governa EDGE_BG_MAX, non il tono).
-const GAMMA       = 0.8;    // < 1 espande i toni intermedi
+const TEXT_FONT_SIZE_DESKTOP = 20;
+export function textFontSize() {
+  if (!isCompact()) return TEXT_FONT_SIZE_DESKTOP;
+  // 14px a 360px, +1px ogni 60px, tra 12 e il corpo desktop
+  const size = Math.round(14 + (windowWidth - 360) / 60);
+  return Math.min(TEXT_FONT_SIZE_DESKTOP, Math.max(12, size));
+}
 
-// Rilevamento bordi (Sobel): i contorni vengono tracciati con glifi-linea / \ | -.
-// Soglia alta = il Sobel scatta solo sulla vera sagoma. Sotto i ~120 il gradiente
-// morbido *interno* al tubo tondo faceva comparire falsi contorni (/ \ | -) dove
-// non c'è nessun bordo: era la causa dell'"effetto strano" sull'anello della ©.
-const EDGE_THRESHOLD = 220; // intensità minima del gradiente per disegnare una linea (più alta = contorni più sottili)
-const EDGE_MIN_LUM   = 6;   // la linea è disegnata solo sopra questa luminanza (resta sul simbolo)
-// Una linea è un CONTORNO VERO solo se confina col fondo nero (superficie ↔ sfondo).
-// Se anche il vicino più scuro è illuminato, il "bordo" è interno alla superficie
-// (il falloff del tubo tondo, o una sovrapposizione C/anello) e va RIEMPITO, non
-// tracciato: è ciò che eliminava i falsi `--` dentro le masse piene di @.
-// Più basso = più severo (meno linee interne, ma occhio a non assottigliare la sagoma).
-const EDGE_BG_MAX    = 22;  // una linea passa solo se il vicino più scuro è sotto questo livello (≈ fondo)
+// Margine laterale dei testi, in celle
+export function textMarginCols() {
+  return isCompact() ? 2 : 4;
+}
 
-// Profilo ASCII di DEFAULT (tono + bordi): i valori "ben tunati" qui sopra,
-// impacchettati. charAt (ascii.js) usa il profilo del MODELLO ATTIVO, o questo
-// se il modello non ne ha uno -> un singolo modello può sovrascrivere solo ciò
-// che gli serve senza toccare gli altri.
-const ASCII_DEFAULT = {
-  RAMP, BLACK_LEVEL, WHITE_LEVEL, GAMMA,
-  EDGE_THRESHOLD, EDGE_MIN_LUM, EDGE_BG_MAX,
-};
-
-// --- Illuminazione (vedi CopyrightModel.render): una key bassa evita la saturazione a bianco ---
-const LIGHT_KEY   = 180;    // luce direzionale principale
-const LIGHT_FILL  = 50;     // luce direzionale opposta (rivela il lato in ombra)
-const LIGHT_AMB   = 38;     // luce ambiente (lato in ombra scuro ma non nero)
-const DIFFUSE     = 210;    // colore base diffuso della superficie
-const SPECULAR    = 140;    // intensità del riflesso speculare (accento mobile): abbassato per evitare la "striscia" luminosa lungo il tubo
-const SHININESS   = 8;      // concentrazione del riflesso: più basso = glint largo e morbido, si fonde nel gradiente invece di leggersi come una linea
-
-// --- Cosa gira al centro ---
-// Per ora solo il simbolo ©. In futuro si potranno aggiungere altri modelli
-// al ciclo (es. 'image' per il logo) e riattivare il click-morph.
-const MODEL_CYCLE = ['copyright'];
-
-// Dimensione a schermo dell'elemento centrale, UGUALE per tutti i modelli:
-// è il lato più lungo del bounding box frontale visibile, bordi inclusi.
-// Ogni modello si normalizza da solo a questa misura.
-// Su desktop (≥800px) restituisce sempre 640 (invariato).
-// Su mobile scala proporzionalmente al lato più corto dello schermo.
+// Lato più lungo dei modelli 3D (©, icone), in px
 const MODEL_SIZE_DESKTOP = 640;
-function getModelSize() {
-  if (typeof windowWidth === 'undefined') return MODEL_SIZE_DESKTOP;
-  if (windowWidth >= 800) return MODEL_SIZE_DESKTOP;
-  return Math.min(windowWidth, windowHeight) * 0.72;
+const MODEL_SIZE_MOBILE  = 0.72;   // frazione del lato corto dello schermo
+export function modelSize() {
+  if (!isCompact()) return MODEL_SIZE_DESKTOP;
+  return Math.min(windowWidth, windowHeight) * MODEL_SIZE_MOBILE;
 }
 
-// Modello 'copyright': proporzioni del simbolo (la scala finale la dà MODEL_SIZE)
-const COPYRIGHT_MODEL = {
-  RING_R:    230,  // raggio dell'anello esterno
-  RING_TUBE: 30,   // spessore del tubo dell'anello
-  C_R:       126,  // raggio della C interna
-  C_TUBE:    27,   // spessore della C
-  C_GAP:     80,   // apertura della C in gradi (rivolta a destra)
+// Player. SIDE: tabella a sinistra, icona e barra a destra. STACKED: tutto in colonna.
+// Posizioni in frazioni dello schermo; BAR_GAP in raggi dell'icona, dal suo centro.
+export const PLAYER = {
+  SIDE: {
+    ICON_X:    0.75,   // 0 = sinistra, 1 = destra
+    ICON_Y:    0.5,    // 0 = alto, 1 = basso
+    BAR_GAP:   1.1,
+    TABLE_GAP: 10,     // caratteri tra la tabella e l'icona
+  },
+  STACKED: {
+    BLOCK_Y:   0.4,    // 0 = sotto l'header, 1 = in fondo
+    BAR_GAP:   1.1,
+    TABLE_GAP: 5,      // righe tra la barra e la tabella
+  },
 };
 
-// --- Navigazione verticale a scroll ---
-// Infrastruttura conservata per uso futuro. Non attiva nella versione corrente
-// (nessuna schermata di contenuto, interazione disabilitata).
-const SCROLL_SENSITIVITY = 0.0009;  // quanto un "notch" di wheel sposta il bersaglio (0..1)
-const SCRUB_FOLLOW       = 6;       // rapidità con cui il morph insegue il bersaglio (1/s): più basso = più morbido
-const SNAP_DELAY_MS      = 160;     // ms di scroll fermo prima di agganciare la schermata più vicina
-const SCREEN_DWELL_MS    = 250;     // sosta minima su una schermata dopo l'aggancio (lo scroll è assorbito): detent
-const SETTLE_EPS         = 0.02;    // quanto vicino a una schermata il morph "atterra" e torna idle
-
-// --- Animazione: click -> allineamento -> morph fluido ---
-// Infrastruttura conservata per uso futuro.
-const ANIM = {
-  ALIGN_DURATION:   0.45,   // s, raddrizzamento frontale (easeInOutCubic, giro "corto")
-  HOLD_DURATION:    0.1,    // s, beat fermo frontale prima del morph (breve: parte quasi subito)
-  MORPH_DURATION:   1.3,    // s, durata totale del morph diretto
-  CURL_STRENGTH:    0.15,   // forza dell'arco swirl (0 = rettilineo, 0.3 = molto curvo).
-                            //   Tutti gli archi curvano nello STESSO verso: l'insieme sembra
-                            //   colare ruotando, invece di incrociarsi.
-  CHAR_CROSSFADE:   0.1,    // finestra attorno a u=0.5 in cui il glifo cambia sorgente->dest
-
-  // --- Casualità LEGGERA: rompe gli allineamenti prematuri senza sporcare.
-  //     Preservano bijezione, estremi esatti e "un glifo per cella".
-  //     Alzarle = più disordine; azzerarle = morph deterministico di prima.
-  TARGET_JITTER:    0.4,    // prob. che un glifo scambi target con un vicino di rango ("target lì vicino")
-  SWAP_WINDOW:      3,      // ampiezza (in ranghi) dello scambio locale di target
-  TIME_JITTER:      0.22,   // ritardo di partenza max per-glifo (fraz. durata): rompe il lockstep e
-                            //   scagliona comparsa/dissolvenza degli eccessi (onda naturale)
-  PATH_WANDER:      1.1,    // ampiezza dell'ondeggiamento laterale (in celle), verso casuale
-  CURL_JITTER:      0.6,    // variazione ± dell'ampiezza del curl per-glifo (verso dello swirl invariato)
+// Effetto "video compresso" (retro.js). SCALE: risoluzione (1 = nitida). QUALITY: JPEG, 0-1.
+export const RETRO = {
+  ALL: true,   // false = solo PLAYING, SELECTED e HOVER
+  ASCII:    { SCALE: 1.2,  QUALITY: 0.25 },   // ©, icone, barra, morph
+  TEXT:     { SCALE: 0.8,  QUALITY: 0.15 },   // pagine di testo
+  PLAYING:  { SCALE: 0.7,  QUALITY: 0.08 },   // traccia che suona
+  SELECTED: { SCALE: 0.75, QUALITY: 0.1 },    // voce del menu della pagina aperta
+  HOVER:    { SCALE: 0.55, QUALITY: 0.05 },   // voce del menu sotto il mouse
 };
 
-// Easing condiviso da allineamento e riformazione.
-function easeInOutCubic(t) {
-  return t < 0.5 ? 4 * t * t * t : 1 - pow(-2 * t + 2, 3) / 2;
-}
+// Arte ASCII (ascii.js)
+export const ASCII = {
+  RAMP: ' .:-=+*cvxznoaeJCQ0OZmwpdb#W&8%B@',   // dal più scuro al più chiaro
+  BLACK_LEVEL: 0.05,   // sotto: spazio
+  WHITE_LEVEL: 0.73,   // sopra: glifo più chiaro
+  GAMMA:       0.8,    // < 1 espande i mezzi toni
+  // Contorni (Sobel), disegnati con / \ | -
+  EDGE_THRESHOLD: 220,   // gradiente minimo
+  EDGE_MIN_LUM:   6,     // luminanza minima della cella
+  EDGE_BG_MAX:    22,    // il vicino più scuro deve stare sotto: solo bordi verso lo sfondo
+};
 
-// Smorzamento esponenziale indipendente dal frame-rate: avvicina `current` a
-// `target` di una frazione che dipende solo da rate*dt (non dagli fps). Usato
-// dallo scrub per inseguire il bersaglio dello scroll in modo fluido.
-function damp(current, target, rate, dt) {
-  return lerp(current, target, 1 - Math.exp(-rate * dt));
-}
+// Luci dei modelli (model.js)
+export const LIGHTS = {
+  KEY:       180,   // x3
+  FILL:      50,    // x2
+  AMB:       190,
+  DIFFUSE:   210,
+  SPECULAR:  140,
+  SHININESS: 8,     // più basso = riflesso più largo
+};
 
-// --- Superficie pubblica del modulo (ES Modules) ---
-// Nota: p5 resta in "global mode", quindi le sue funzioni/costanti (pow, lerp,
-// TWO_PI, …) restano globali e NON vanno importate: qui esportiamo solo la
-// configurazione e gli helper propri del progetto.
-export {
-  FONT_SIZE, getManifestoFontSize, CHAR_COLOR, BG_COLOR, SPIN_SPEED,
-  RAMP, BLACK_LEVEL, WHITE_LEVEL, GAMMA,
-  EDGE_THRESHOLD, EDGE_MIN_LUM, EDGE_BG_MAX, ASCII_DEFAULT,
-  LIGHT_KEY, LIGHT_FILL, LIGHT_AMB, DIFFUSE, SPECULAR, SHININESS,
-  MODEL_CYCLE, getModelSize, COPYRIGHT_MODEL,
-  SCROLL_SENSITIVITY, SCRUB_FOLLOW, SNAP_DELAY_MS, SCREEN_DWELL_MS, SETTLE_EPS,
-  ANIM, easeInOutCubic, damp,
+// Transizioni (navigation.js, particles.js). Durate in secondi.
+export const ANIM = {
+  ALIGN_DURATION: 0.45,   // raddrizzamento del modello
+  HOLD_DURATION:  0.1,    // pausa prima del morph
+  MORPH_DURATION: 1.3,
+  CURL_STRENGTH:  0.15,   // curvatura delle traiettorie (0 = dritte)
+  CHAR_CROSSFADE: 0.1,    // finestra attorno a metà morph in cui il glifo cambia
+  // Casualità (0 = morph deterministico)
+  TARGET_JITTER:  0.4,    // probabilità di scambiare il bersaglio con un vicino
+  SWAP_WINDOW:    3,      // distanza massima dello scambio, in ranghi
+  TIME_JITTER:    0.22,   // ritardo massimo di partenza, in frazione del morph
+  PATH_WANDER:    1.1,    // ondeggiamento laterale, in celle
+  CURL_JITTER:    0.6,    // variazione ± della curvatura
 };

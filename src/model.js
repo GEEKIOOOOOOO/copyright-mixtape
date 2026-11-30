@@ -1,67 +1,63 @@
-// =============================================================
-//  Modelli 3D — un modello è un oggetto con interfaccia
-//  { render(pg, angle), hitRadius(), preload()?, init(pg)? }.
-//  Per aggiungerne uno nuovo: stessa interfaccia, zero modifiche
-//  al rasterizzatore o agli stati. La scelta è in config.js.
-// =============================================================
+// Modelli 3D: { render(pg, angle) } disegna nel buffer WEBGL pg, appena azzerato, bianco su nero, a modelSize().
 
-import {
-  LIGHT_KEY, LIGHT_FILL, LIGHT_AMB, DIFFUSE, SPECULAR, SHININESS,
-  COPYRIGHT_MODEL, getModelSize,
-} from './config.js';
+import { LIGHTS, modelSize } from './config.js';
 
-// Luci bilanciate per ottenere un gradiente che copra tutta la rampa:
-//  - key non satura (così i toni intermedi vengono usati e non solo '@')
-//  - fill opposta debole: rivela la forma sul lato in ombra
-//  - speculare: piccolo riflesso mobile = accento (i glifi più chiari)
-// `o` = override opzionali per-modello (KEY/FILL/AMB/DIFFUSE/SPECULAR/SHININESS);
-// se assenti si usano i valori globali -> comportamento invariato per © e scritte.
-function applyStudioLights(pg, o) {
-  o = o || {};
-  const key  = o.KEY       ?? LIGHT_KEY;
-  const fill = o.FILL      ?? LIGHT_FILL;
-  const amb  = o.AMB       ?? LIGHT_AMB;
-  pg.ambientLight(amb);
-  pg.directionalLight(key,  key,  key,  -0.4, -0.6, -0.6);
-  pg.directionalLight(fill, fill, fill,  0.5,  0.4,  0.4);
-  pg.fill(o.DIFFUSE ?? DIFFUSE);
-  pg.specularMaterial(o.SPECULAR ?? SPECULAR);
-  pg.shininess(o.SHININESS ?? SHININESS);
+// Una luce non supera 255: la key si somma 3 volte. p5 usa al massimo 5 luci direzionali.
+function applyStudioLights(pg) {
+  const { KEY, FILL, AMB, DIFFUSE, SPECULAR, SHININESS } = LIGHTS;
+  pg.ambientLight(AMB);
+  for (let i = 0; i < 3; i++) pg.directionalLight(KEY, KEY, KEY, -0.4, -0.6, -0.6);
+  for (let i = 0; i < 2; i++) pg.directionalLight(FILL, FILL, FILL, 0.5, 0.4, 0.4);
+  pg.fill(DIFFUSE);
+  pg.specularMaterial(SPECULAR);
+  pg.shininess(SHININESS);
 }
 
-const CopyrightModel = {
+// drawGeometry disegna in un riquadro di `units` unità, scalato a modelSize().
+function makeModel(units, drawGeometry) {
+  return {
+    render(pg, angle) {
+      pg.background(0);
+      pg.noStroke();
+      applyStudioLights(pg);
+      pg.scale(modelSize() / units);
+      pg.rotateY(angle);
+      drawGeometry(pg);
+    },
+  };
+}
 
-  // Disegna il simbolo © illuminato (bianco) su sfondo nero nel buffer pg.
-  render(pg, angle) {
-    const { RING_R, RING_TUBE, C_R, C_TUBE, C_GAP } = COPYRIGHT_MODEL;
-    pg.background(0);
-    pg.noStroke();
-    applyStudioLights(pg);
+// ©, in unità del modello
+const RING_R    = 230;
+const RING_TUBE = 30;
+const C_R       = 126;
+const C_TUBE    = 27;
+const C_GAP     = 80;   // apertura della C, gradi
 
-    // IMPORTANTE: un buffer WEBGL non azzera la matrice tra un frame e l'altro,
-    // quindi le rotazioni si accumulano. push()/pop() la riportano pulita ogni frame.
+export const CopyrightModel = makeModel(2 * (RING_R + RING_TUBE), pg => {
+  pg.torus(RING_R, RING_TUBE, 60, 28);
+  arcTube(pg, C_R, C_TUBE, radians(C_GAP / 2), radians(360 - C_GAP / 2), 64, 24);
+});
+
+// Icone del player. ICON_R = centro -> punta del triangolo: il raggio usato da layout e click.
+const ICON_UNITS = 400;
+const ICON_R     = 90;
+export function iconRadius() {
+  return modelSize() * ICON_R / ICON_UNITS;
+}
+
+export const PlayModel = makeModel(ICON_UNITS, pg => drawSharpTriangle(pg, ICON_R, 10));
+
+export const PauseModel = makeModel(ICON_UNITS, pg => {
+  for (const x of [-25, 25]) {
     pg.push();
-    // Normalizza il diametro esterno (anello + tubo) a getModelSize() (dinamico per responsive).
-    pg.scale(getModelSize() / (2 * (RING_R + RING_TUBE)));
-    pg.rotateY(angle);
-
-    // Anello esterno
-    pg.torus(RING_R, RING_TUBE, 60, 28);
-
-    // Lettera C interna (arco aperto verso destra)
-    const start = radians(C_GAP / 2);
-    const end   = radians(360 - C_GAP / 2);
-    arcTube(pg, C_R, C_TUBE, start, end, 64, 24);
+    pg.translate(x, 0, 0);
+    pg.box(25, 110, 15);
     pg.pop();
-  },
+  }
+});
 
-  // Raggio cliccabile attorno al centro dello schermo (con un piccolo margine).
-  hitRadius() {
-    return (getModelSize() / 2) * 1.15;
-  },
-};
-
-// Costruisce un "tubo" che segue un arco nel piano XY: è la C della ©.
+// Tubo lungo un arco nel piano XY (la C).
 function arcTube(pg, R, r, a0, a1, arcSteps, tubeSteps) {
   for (let i = 0; i < arcSteps; i++) {
     const t0 = lerp(a0, a1, i / arcSteps);
@@ -100,5 +96,46 @@ function endCap(pg, R, r, theta, tubeSteps, dir) {
   pg.endShape();
 }
 
-// applyStudioLights è usato anche da image-model.
-export { CopyrightModel, applyStudioLights };
+// Prisma triangolare, punta a destra, normali piatte (non deve sembrare tondo).
+function drawSharpTriangle(pg, R, depth) {
+  const p1 = [R, 0];
+  const p2 = [-R/2, R * Math.sqrt(3)/2];
+  const p3 = [-R/2, -R * Math.sqrt(3)/2];
+
+  pg.beginShape(TRIANGLES);
+  pg.normal(0, 0, 1);
+  pg.vertex(p1[0], p1[1], depth);
+  pg.vertex(p2[0], p2[1], depth);
+  pg.vertex(p3[0], p3[1], depth);
+  pg.endShape();
+
+  pg.beginShape(TRIANGLES);
+  pg.normal(0, 0, -1);
+  pg.vertex(p1[0], p1[1], -depth);
+  pg.vertex(p3[0], p3[1], -depth);
+  pg.vertex(p2[0], p2[1], -depth);
+  pg.endShape();
+
+  drawQuad(pg, p1, p2, depth);
+  drawQuad(pg, p2, p3, depth);
+  drawQuad(pg, p3, p1, depth);
+}
+
+function drawQuad(pg, a, b, depth) {
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const len = Math.sqrt(dx*dx + dy*dy);
+  const nx = dy / len;
+  const ny = -dx / len;
+
+  pg.beginShape(TRIANGLES);
+  pg.normal(nx, ny, 0);
+  pg.vertex(a[0], a[1], depth);
+  pg.vertex(b[0], b[1], depth);
+  pg.vertex(b[0], b[1], -depth);
+
+  pg.vertex(a[0], a[1], depth);
+  pg.vertex(b[0], b[1], -depth);
+  pg.vertex(a[0], a[1], -depth);
+  pg.endShape();
+}

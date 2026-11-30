@@ -4,11 +4,19 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
   <title>©</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>©</text></svg>" />
   <style>
-    html, body { margin: 0; padding: 0; overflow: hidden; background: #ffffff; }
+    /* Font e colori di tutto il sito, anche del canvas (src/fonts.js, src/config.js). */
+    :root {
+      --font-text: 'Helvetica Neue', Helvetica, Arial, sans-serif;
+      --ink: #1a1a1a;     /* = CHAR_COLOR */
+      --paper: #ffffff;   /* = BG_COLOR */
+    }
+
+    html, body { margin: 0; padding: 0; overflow: hidden; background: var(--paper); }
+    body { font-family: var(--font-text); color: var(--ink); }
     canvas { display: block; touch-action: none; }
 
-    /* ---- Header overlay ---- */
     .site-header {
       position: fixed;
       top: 0;
@@ -19,26 +27,25 @@
       align-items: center;
       justify-content: space-between;
       padding: 24px 32px;
-      pointer-events: none;           /* il canvas sotto resta cliccabile se serve */
+      pointer-events: none;           /* fuori dai link i click vanno al canvas */
       user-select: none;
-      font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;
-      color: #1a1a1a;
     }
 
     .site-header > * {
-      pointer-events: auto;           /* i link/bottoni restano cliccabili */
+      pointer-events: auto;
     }
 
-    /* Logo testuale a sinistra */
+    .site-header a {
+      color: inherit;
+      text-decoration: none;
+    }
+
     .header-logo {
       font-size: 24px;
       font-weight: 700;
       letter-spacing: 0.06em;
-      text-decoration: none;
-      color: #1a1a1a;
     }
 
-    /* Nav + icona a destra */
     .header-right {
       display: flex;
       align-items: center;
@@ -53,33 +60,80 @@
       padding: 0;
     }
 
-    .header-nav a {
+    .header-nav a,
+    .nav-toggle {
       font-size: 18px;
-      font-weight: 400;
-      text-decoration: none;
-      color: #1a1a1a;
       letter-spacing: 0.04em;
+    }
+
+    .nav-toggle {
+      padding: 0;
+      border: 0;
+      background: none;
+      color: inherit;
+      font-family: inherit;
       cursor: pointer;
-      transition: opacity 0.2s ease;
-    }
-
-    .header-nav a:hover {
-      opacity: 0.5;
-    }
-
-    .header-nav a.active {
-      opacity: 0.5;
     }
 
     .header-ig {
       display: flex;
       align-items: center;
-      color: #1a1a1a;
-      transition: opacity 0.2s ease;
     }
 
-    .header-ig:hover {
-      opacity: 0.5;
+    /* Voce selezionata o sotto il mouse: al posto del testo, la sua versione
+       compressa (src/retro.js). .retro = versioni pronte. */
+    .header-nav .retro {
+      background-repeat: no-repeat;
+      background-size: 100% 100%;
+    }
+
+    .header-nav .retro[aria-current="page"],
+    .nav-group:has([aria-current="page"]) > .retro {
+      color: transparent;
+      background-image: var(--retro-selected);
+    }
+
+    /* Solo col mouse: sul touch :hover resta attaccato dopo il tocco. */
+    @media (hover: hover) {
+      .header-nav .retro:hover {
+        color: transparent;
+        background-image: var(--retro-hover);
+      }
+    }
+
+    .nav-group {
+      position: relative;
+    }
+
+    .nav-menu {
+      position: absolute;
+      top: 100%;
+      left: -16px;                  /* = padding: testo allineato alla voce */
+      margin: 0;
+      padding: 6px 16px 8px;
+      list-style: none;
+      background: var(--paper);
+      white-space: nowrap;
+      opacity: 0;
+      visibility: hidden;
+      transition: opacity 0.2s ease, visibility 0.2s;
+    }
+
+    .nav-menu a {
+      display: block;
+      padding: 6px 0;
+    }
+
+    .nav-toggle[aria-expanded="true"] + .nav-menu {
+      opacity: 1;
+      visibility: visible;
+    }
+
+    @media (hover: hover) {
+      .nav-group:hover > .nav-menu {
+        opacity: 1;
+        visibility: visible;
+      }
     }
 
     .header-ig svg {
@@ -87,7 +141,6 @@
       height: 22px;
     }
 
-    /* ---- Mobile responsive ---- */
     @media (max-width: 600px) {
       .site-header {
         padding: 16px 16px;
@@ -101,7 +154,8 @@
       .header-nav {
         gap: 16px;
       }
-      .header-nav a {
+      .header-nav a,
+      .nav-toggle {
         font-size: 15px;
       }
       .header-ig svg {
@@ -110,28 +164,31 @@
       }
     }
   </style>
-  <!-- p5 come libreria globale (in locale, da public/): si auto-avvia in
-       "global mode" trovando window.setup, esattamente come faceva col CDN.
-       Tenuta fuori dal bundle apposta: è vendor grande e a sé stante.
-       NOTA: usiamo "./" (relativo alla pagina) così funziona anche sotto
-       il sub-path di GitHub Pages (/copyright-mixtape/). -->
+  <!-- Fuori dal bundle: avvia p5 in global mode. -->
   <script src="./p5.min.js"></script>
 </head>
 <body>
 
-  <!-- Header sovrapposto al canvas (position:fixed, nessuno spazio verticale) -->
+  <!-- data-page = pagina aperta dal link (src/main.js) -->
   <header class="site-header">
-    <a class="header-logo" href="./">GEE©IO</a>
+    <a class="header-logo" href="./" data-page="home">GEE©IO</a>
 
     <div class="header-right">
       <nav>
         <ul class="header-nav">
-          <li><a id="manifesto-link" href="#manifesto">manifesto</a></li>
+          <li><a href="#manifesto" data-page="manifesto">manifesto</a></li>
+          <li class="nav-group">
+            <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="menu-mixtape">mixtape</button>
+            <ul class="nav-menu" id="menu-mixtape">
+              <li><a href="#mixtape" data-page="mixtape">tracklist</a></li>
+              <li><a href="#crediti" data-page="crediti">©rediti</a></li>
+              <li><a href="#lyrics" data-page="lyrics">lyri©s</a></li>
+            </ul>
+          </li>
         </ul>
       </nav>
 
       <a class="header-ig" href="https://www.instagram.com/geekioooooooooooooooo/" target="_blank" rel="noopener noreferrer" aria-label="Instagram">
-        <!-- Instagram icon (SVG inline) -->
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
           <rect x="2" y="2" width="20" height="20" rx="5" />
           <circle cx="12" cy="12" r="5" />
@@ -141,9 +198,6 @@
     </div>
   </header>
 
-  <!-- Codice dell'app come modulo ES: Vite risolve gli import a partire da qui.
-       L'ordine dei moduli lo gestiscono gli import (vedi src/main.js), non più
-       l'ordine dei tag <script>. Avvio: `npm run dev`. -->
   <script type="module" src="/src/main.js"></script>
 </body>
 </html>

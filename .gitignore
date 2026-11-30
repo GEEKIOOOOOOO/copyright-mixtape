@@ -1,9 +1,11 @@
-# Dipendenze e build
 node_modules/
 dist/
+.vite/
 
-# OS / editor
 .DS_Store
 *.log
 .vscode/
 .idea/
+
+# Materiale fuori dal sito e da git
+materiale/

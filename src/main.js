@@ -1,167 +1,185 @@
-// =============================================================
-//  © in ASCII 3D — P5.js
-//  Il simbolo © gira al centro, reso in caratteri ASCII
-//  alla "spinning donut" (donut.c).
-//
-//  Orchestrazione minima: p5 setup/draw delegano allo stato
-//  corrente (vedi states.js). La logica vive nei moduli src/.
-//
-//  p5 gira in "GLOBAL MODE": è caricato come <script> globale in index.html
-//  (da public/p5.min.js), quindi le sue funzioni (radians, text, …) sono
-//  globali e nei moduli restano chiamate nude, identiche a prima. Gli hook del
-//  ciclo di vita (setup/draw/…) sono di modulo: li esponiamo su window in fondo
-//  al file, così p5 li ritrova e si auto-avvia (come faceva col tag CDN).
-// =============================================================
+// Avvio e input. p5 è in global mode (p5.min.js in index.html): gli hook vanno su window.
 
-import { FONT_SIZE, MODEL_CYCLE } from './config.js';
-import { CopyrightModel } from './model.js';
-import { IdleSpin, triggerManifesto, ShowManifesto } from './states.js';
-import { Manifesto } from './manifesto.js';
+import { FONT_SIZE, RETRO } from './config.js';
+import { useAsciiFont } from './fonts.js';
+import { navigate } from './navigation.js';
+import { RetroScreen, retroText } from './retro.js';
+import { Home } from './pages/home.js';
+import { Crediti, Lyrics, Manifesto } from './pages/text.js';
+import { Mixtape } from './pages/mixtape.js';
+
+// Per data-page dei link dell'header
+const PAGES = { home: Home, manifesto: Manifesto, mixtape: Mixtape, crediti: Crediti, lyrics: Lyrics };
 
 const App = {
-  state: null,
-  models: [],        // i modelli del ciclo home (vedi MODEL_CYCLE in config.js)
-  modelIndex: 0,
-  model: null,       // modello attivo: gira al centro
-  angle: 0,          // angolo di rotazione accumulato (radianti)
-  gfx: null,         // buffer WEBGL nascosto
-  lum: null,         // griglia di luminanza per cella (riusata tra i frame)
-  cols: 0, rows: 0,  // dimensioni della griglia di celle
-  cellW: 0, cellH: 0,// dimensioni di una cella di carattere
-
-  // --- Navigazione verticale (scroll) — infrastruttura conservata ---
-  screens: [],           // descrittori schermata: { getModel(app), onClick(app)|null }
-  screenIndex: 0,        // schermata a riposo corrente (0 = home)
-  scrollU: 0,            // BERSAGLIO verticale [0 .. screens.length-1] (mosso dallo scroll)
-  morphU: 0,             // posizione verticale ANIMATA (insegue scrollU con smorzamento)
-  lastWheelMs: 0,        // ultimo evento di scroll (per lo snap)
-  dwellUntil: 0,         // fino a quando lo scroll resta assorbito dopo un aggancio (detent)
-
-  showingManifesto: false,  // true quando il manifesto è visibile
+  state: null,      // pagina a riposo o transizione: riceve update, draw e input
+  page: Home,       // cambia a fine transizione
+  angle: 0,         // rotazione dei modelli, rad
+  gfx: null,        // buffer WEBGL nascosto
+  lum: null,        // luminanza per cella
+  cols: 0, rows: 0, cellW: 0, cellH: 0,   // griglia ASCII
+  headerBottom: 0,  // px, il contenuto sta sotto
 
   setState(state, opts) {
     this.state = state;
-    if (state.enter) state.enter(this, opts);
+    state.enter?.(this, opts);
   },
 };
 
-const MODEL_FACTORIES = {
-  copyright: () => CopyrightModel,
-};
-
-function preload() {
-  App.models = MODEL_CYCLE.map(name => MODEL_FACTORIES[name]());
-  App.model = App.models[0];
-
-  // Unica schermata: la home con il © che gira. onClick è null perché
-  // l'interazione è disabilitata in questa versione.
-  App.screens = [
-    { getModel: app => app.models[app.modelIndex], onClick: null },
-  ];
-
-  for (const m of App.models) if (m.preload) m.preload();
-  Manifesto.preload();
-}
-
 function setup() {
-  createCanvas(windowWidth, windowHeight);          // canvas 2D per i caratteri
-  App.gfx = createGraphics(width, height, WEBGL);    // scena 3D fuori schermo
+  createCanvas(windowWidth, windowHeight);
+  App.gfx = createGraphics(width, height, WEBGL);
   App.gfx.pixelDensity(1);
-  for (const m of App.models) if (m.init) m.init(App.gfx);
 
-  textFont('monospace');
-  textSize(FONT_SIZE);
   textAlign(LEFT, TOP);
   noStroke();
 
   refreshGrid();
-  App.setState(IdleSpin);
+  App.setState(Home);
 
-  // Link "manifesto" nell'header: al click avvia la transizione morph.
-  const manifestoLink = document.getElementById('manifesto-link');
-  if (manifestoLink) {
-    manifestoLink.addEventListener('click', e => {
+  // Niente ricaricamento: la musica continua. Con i tasti modificatori decide il browser.
+  for (const link of document.querySelectorAll('[data-page]')) {
+    link.addEventListener('click', e => {
+      if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
       e.preventDefault();
-      triggerManifesto(App);
+      closeSubmenus();
+      const page = navigate(App, PAGES[link.dataset.page]);
+      if (page) markActiveLink(page);
     });
+  }
+  setupSubmenus();
+  retroNav();
+}
+
+// Col mouse il sottomenu si apre in CSS (hover); il click sulla voce lo apre e chiude.
+function setupSubmenus() {
+  for (const toggle of document.querySelectorAll('.nav-toggle')) {
+    toggle.addEventListener('click', () => {
+      const open = toggle.getAttribute('aria-expanded') !== 'true';
+      closeSubmenus();
+      toggle.setAttribute('aria-expanded', String(open));
+    });
+  }
+  document.addEventListener('pointerdown', e => {
+    if (!e.target.closest('.nav-group')) closeSubmenus();
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') closeSubmenus();
+  });
+}
+
+function closeSubmenus() {
+  for (const toggle of document.querySelectorAll('.nav-toggle')) {
+    toggle.setAttribute('aria-expanded', 'false');
   }
 }
 
+function markActiveLink(page) {
+  for (const link of document.querySelectorAll('.header-nav [data-page]')) {
+    if (PAGES[link.dataset.page] === page) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  }
+}
+
+// Da rifare quando cambia il corpo delle voci (@media di index.html).
+function retroNav() {
+  for (const item of document.querySelectorAll('.header-nav a, .nav-toggle')) {
+    retroText(item, { selected: RETRO.SELECTED, hover: RETRO.HOVER });
+  }
+}
+
+// La griglia si misura nel font ASCII, qualunque font abbia lasciato la pagina.
 function refreshGrid() {
-  App.cellW = textWidth('M');   // larghezza di un carattere monospace
-  App.cellH = FONT_SIZE;        // altezza di riga
+  useAsciiFont();
+  App.cellW = textWidth('M');
+  App.cellH = FONT_SIZE;
   App.cols  = floor(width / App.cellW);
   App.rows  = floor(height / App.cellH);
   const n = App.cols * App.rows;
   if (!App.lum || App.lum.length < n) App.lum = new Float32Array(n);
+  App.headerBottom = document.querySelector('.site-header').getBoundingClientRect().bottom;
 }
 
 function draw() {
-  // Delta time in secondi, con clamp: evita lo scatto del primo frame
-  // (quando deltaTime può essere molto grande) e dopo un tab in background.
+  // Limite: primo frame e ritorno da una scheda in background
   const dt = min(deltaTime, 100) / 1000;
   App.state.update(App, dt);
   App.state.draw(App);
+  RetroScreen.apply();
 }
 
 function windowResized() {
-  resizeCanvas(windowWidth, windowHeight);
+  // true = senza ridisegnare subito, prima di refreshGrid(): le pagine
+  // metterebbero in cache il layout col vecchio headerBottom.
+  resizeCanvas(windowWidth, windowHeight, true);
   App.gfx.resizeCanvas(width, height);
-  textSize(FONT_SIZE);
   textAlign(LEFT, TOP);
   refreshGrid();
+  retroNav();
 }
 
-// Click sul canvas: delega allo stato corrente se ha un onClick.
-function mousePressed() {
-  if (App.state && App.state.onClick) {
-    App.state.onClick(App, mouseX, mouseY);
-  }
+// L'input va allo stato corrente. Le transizioni non lo gestiscono.
+
+// Esclude gli eventi nati sull'header.
+function onCanvas(event) {
+  return !event || !event.target || event.target.tagName === 'CANVAS';
 }
 
-function touchStarted(event) {
-  // Permetti i click sui link dell'header
-  if (event && event.target && event.target.tagName !== 'CANVAS') {
-    return;
-  }
-  if (App.state === ShowManifesto) {
-    ShowManifesto.onTouchStart(mouseY);
-  }
-  mousePressed();
-  // Previene lo scrolling/zooming accidentale sul canvas da mobile
-  return false;
-}
-
-function touchMoved(event) {
-  if (App.state === ShowManifesto) {
-    ShowManifesto.onTouchMove(mouseY);
-    return false; // prevent default scrolling
-  }
-}
-
-function touchEnded(event) {
-  if (App.state === ShowManifesto) {
-    ShowManifesto.onTouchEnd();
-  }
+function mousePressed(event) {
+  if (!onCanvas(event)) return;
+  if (event && event.button !== 0) return;
+  App.state?.onClick?.(App, mouseX, mouseY);
 }
 
 function mouseWheel(event) {
-  if (App.state === ShowManifesto) {
-    ShowManifesto.onWheel(event.deltaY);
-    return false; // prevent default scroll
-  }
+  if (!App.state?.onWheel) return;
+  // deltaMode 1 = in righe invece che in px
+  App.state.onWheel(App, event.deltaMode === 1 ? event.deltaY * 16 : event.deltaY);
+  return false;
 }
 
-// --- Aggancio del ciclo di vita p5 (global mode) ---
-// In global mode p5 cerca queste funzioni su `window` e le invoca (preload
-// prima, poi setup, quindi draw a ogni frame). Con i moduli ES sono di modulo,
-// non globali: le esponiamo qui su window. p5 (caricato come <script> in
-// index.html) si auto-avvia al load trovandole — nessun new p5().
-//
-// Interazione: il click su "manifesto" nell'header attiva la transizione
-// morph particellare tra il logo © e il testo del manifesto.
-// Il click ovunque sul canvas chiude il manifesto e torna al logo.
-window.preload       = preload;
+// La pagina restituisce true se usa il tasto: solo allora si blocca il default
+// (lo spazio premerebbe il bottone dell'header col focus).
+function keyPressed(event) {
+  if (!event || event.ctrlKey || event.metaKey || event.altKey) return;
+  if (App.state?.onKey?.(App, event.key)) return false;
+}
+
+// Tap = dito sollevato senza essersi mosso; altrimenti è uno swipe.
+// Sollevare il dito è anche il gesto che sblocca l'audio sui telefoni.
+const TAP_SLOP_PX = 10;
+const touch = { active: false, x0: 0, y0: 0, x: 0, y: 0 };
+
+function touchStarted(event) {
+  if (!onCanvas(event)) return;
+  touch.active = true;
+  touch.x0 = touch.x = mouseX;
+  touch.y0 = touch.y = mouseY;
+  App.state?.onTouchStart?.(App, mouseX, mouseY);
+  return false;   // niente scroll, zoom né click emulato
+}
+
+function touchMoved() {
+  if (!touch.active) return;
+  touch.x = mouseX;
+  touch.y = mouseY;
+  App.state?.onTouchMove?.(App, mouseX, mouseY);
+  return false;
+}
+
+function touchEnded() {
+  // p5 1.9 dopo un tocco ignora per sempre i mousedown (flag touchstart mai
+  // azzerato): su schermi touch con mouse il click sul canvas smetterebbe di funzionare.
+  p5.instance.touchstart = false;
+
+  if (!touch.active) return;
+  touch.active = false;
+  App.state?.onTouchEnd?.(App);
+  const isTap = dist(touch.x0, touch.y0, touch.x, touch.y) < TAP_SLOP_PX;
+  if (isTap) App.state?.onClick?.(App, touch.x0, touch.y0);
+  return false;
+}
+
 window.setup         = setup;
 window.draw          = draw;
 window.windowResized = windowResized;
@@ -170,3 +188,4 @@ window.touchStarted  = touchStarted;
 window.touchMoved    = touchMoved;
 window.touchEnded    = touchEnded;
 window.mouseWheel    = mouseWheel;
+window.keyPressed    = keyPressed;
