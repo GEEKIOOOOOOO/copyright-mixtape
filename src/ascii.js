@@ -2,6 +2,7 @@
 
 import { ASCII, ASCII_FONT, BG_COLOR, CHAR_COLOR, FONT_SIZE } from './config.js';
 import { useAsciiFont } from './fonts.js';
+import { RetroScreen } from './retro.js';
 
 const {
   RAMP, BLACK_LEVEL, WHITE_LEVEL, GAMMA,
@@ -23,6 +24,7 @@ function renderModel(app, model, angle, place) {
 }
 
 export function drawModel(app, model, angle, place = CENTER) {
+  if (RetroScreen.skipFrame()) return;
   renderModel(app, model, angle, place);
   background(BG_COLOR);
   fill(CHAR_COLOR);

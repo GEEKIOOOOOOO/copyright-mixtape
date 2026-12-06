@@ -1,40 +1,7 @@
 // Effetto "video compresso": l'immagine si rimpicciolisce, passa dal JPEG del browser e si riscala.
 
-import { BG_COLOR, RETRO } from './config.js';
-
-// Promise<ImageBitmap>. toBlob fotografa il canvas al momento della chiamata.
-export function jpeg(canvas, quality) {
-  return new Promise((resolve, reject) => {
-    canvas.toBlob(blob => {
-      if (!blob) { reject(new Error('toBlob')); return; }
-      createImageBitmap(blob).then(resolve, reject);
-    }, 'image/jpeg', quality);
-  });
-}
-
-// Il JPEG sporca il bianco (fino a 245): sopra KNEE i toni salgono gradualmente a 255
-// a WHITE_POINT, così il fondo resta uguale al resto della pagina.
-const KNEE = 228;
-const WHITE_POINT = 244;
-const LEVELS = new Uint8ClampedArray(256).map((_, v) =>
-  v <= KNEE ? v : KNEE + (v - KNEE) * (255 - KNEE) / (WHITE_POINT - KNEE));
-
-// Disegna img in out (creato se manca) e ne corregge il bianco.
-export function whiten(img, out = document.createElement('canvas')) {
-  out.width = img.width;
-  out.height = img.height;
-  const ctx = out.getContext('2d', { willReadFrequently: true });
-  ctx.drawImage(img, 0, 0);
-  const data = ctx.getImageData(0, 0, out.width, out.height);
-  const px = data.data;
-  for (let i = 0; i < px.length; i += 4) {
-    px[i] = LEVELS[px[i]];
-    px[i + 1] = LEVELS[px[i + 1]];
-    px[i + 2] = LEVELS[px[i + 2]];
-  }
-  ctx.putImageData(data, 0, 0);
-  return out;
-}
+import { BG_COLOR, RETRO, textRetro } from './config.js';
+import { jpeg, whiten } from './jpeg.js';
 
 // Testo di un elemento HTML compresso, una versione per livello ({ nome: { SCALE, QUALITY } }),
 // nelle variabili CSS --retro-<nome>. index.html le mostra come sfondo col testo vero trasparente.
@@ -110,7 +77,8 @@ function cover(ctx, img, op) {
 // ASCII e TESTI si comprimono insieme, coi loro parametri, e a schermo va l'ultima coppia
 // pronta: i due livelli mostrano sempre lo stesso istante (niente testo mancante o doppio
 // quando le lettere passano dalle particelle al testo). TESTI e NITIDO hanno fondo bianco
-// e vanno sopra in 'multiply'. Una compressione alla volta: se è lenta, l'immagine scatta.
+// e vanno sopra in 'multiply'. FPS compressioni al secondo: negli altri frame resta
+// l'ultima coppia, e ASCII e TESTI non vanno disegnati (skipFrame).
 let textMix = 0;   // per un frame: 0 = parametri ASCII, 1 = TEXT
 
 // g: p5.Graphics creato alla prima richiesta. used: disegnato in questo frame.
@@ -134,15 +102,95 @@ function claim(layer) {
 
 const smallAscii = document.createElement('canvas');
 const smallText = document.createElement('canvas');
-const outAscii = document.createElement('canvas');   // ultima coppia compressa
-const outText = document.createElement('canvas');
-let shown = null;    // { text }: c'è una coppia pronta
-let busy = false;
+let shown = null;     // { ascii, text }: ultima coppia compressa, text null se non c'erano testi
+let jobs = 0;         // compressioni in corso
+let capture = false;  // questo frame si comprime
+let nextAt = 0;       // ms, prossima compressione
+let hadText = false;  // l'ultima compressione aveva il livello TESTI: cadenza di TEXT
 
-function asciiParams() {
+// Tolleranza sul ritmo dei frame: a 60 Hz con FPS 30 si comprime un frame su due.
+const FRAME_SLACK_MS = 4;
+
+// La compressione va nei worker, uno per livello (ASCII e TESTI in parallelo): sul thread
+// principale Chrome codifica il JPEG solo quando il thread è libero (o dopo 1 s), e sui
+// computer lenti l'immagine si fermava. Stesso encoder, stessi pixel.
+// Senza OffscreenCanvas, o se un worker fallisce, qui come prima.
+// Due compressioni in coda: il worker parte con la seconda appena finita la prima.
+const WORKER_JOBS = 2;
+const WORKER_TIMEOUT_MS = 2000;
+let workers = null;
+const replies = [[], []];   // per worker, le risposte attese in ordine
+
+function stopWorkers() {
+  workers?.forEach(w => w.terminate());
+  workers = null;
+  for (const queue of replies) {
+    for (const reply of queue.splice(0)) reply({ error: 'worker' });
+  }
+}
+
+if (RETRO.ALL && typeof OffscreenCanvas !== 'undefined') {
+  try {
+    workers = replies.map((queue, i) => {
+      const w = new Worker(new URL('./retro-worker.js', import.meta.url), { type: 'module' });
+      w.onmessage = ({ data }) => queue.shift()?.(data);
+      w.onerror = stopWorkers;
+      return w;
+    });
+  } catch {
+    stopWorkers();
+  }
+}
+
+// [{ canvas, quality }] -> Promise<[ImageBitmap]>
+function encodeInWorkers(frames) {
+  return Promise.all(frames.map(({ canvas, quality }, i) => createImageBitmap(canvas).then(bmp =>
+    new Promise((resolve, reject) => {
+      const w = workers?.[i];
+      if (!w) {
+        bmp.close();
+        reject(new Error('worker'));
+        return;
+      }
+      const timer = setTimeout(stopWorkers, WORKER_TIMEOUT_MS);
+      replies[i].push(data => {
+        clearTimeout(timer);
+        if (data.error) { stopWorkers(); reject(new Error(data.error)); }
+        else resolve(data.out);
+      });
+      w.postMessage({ bmp, quality }, [bmp]);
+    }))));
+}
+
+// Senza worker: un canvas d'uscita per livello, riusato.
+const outHere = [document.createElement('canvas'), document.createElement('canvas')];
+function encodeHere(frames) {
+  return Promise.all(frames.map(({ canvas, quality }, i) => jpeg(canvas, quality).then(bmp => {
+    whiten(bmp, outHere[i]);
+    bmp.close();
+    return outHere[i];
+  })));
+}
+
+// Una coppia più vecchia di quella a schermo si scarta.
+let lastSeq = 0;
+let shownSeq = 0;
+function show(seq, ascii, text) {
+  const stale = seq < shownSeq;
+  const old = stale ? [ascii, text] : [shown?.ascii, shown?.text];
+  const keep = stale ? [shown?.ascii, shown?.text] : [ascii, text];
+  for (const img of old) {
+    if (img && !keep.includes(img)) img.close?.();   // ImageBitmap dei worker
+  }
+  if (stale) return;
+  shown = { ascii, text };
+  shownSeq = seq;
+}
+
+function asciiParams(T) {
   return {
-    SCALE:   lerp(RETRO.ASCII.SCALE, RETRO.TEXT.SCALE, textMix),
-    QUALITY: lerp(RETRO.ASCII.QUALITY, RETRO.TEXT.QUALITY, textMix),
+    SCALE:   lerp(RETRO.ASCII.SCALE, T.SCALE, textMix),
+    QUALITY: lerp(RETRO.ASCII.QUALITY, T.QUALITY, textMix),
   };
 }
 
@@ -162,32 +210,44 @@ export const RetroScreen = {
     textMix = mix;
   },
 
+  // A inizio draw(): decide se questo frame si comprime.
+  beginFrame() {
+    const now = performance.now();
+    const maxJobs = workers ? WORKER_JOBS : 1;
+    capture = RETRO.ALL && jobs < maxJobs && now >= nextAt - FRAME_SLACK_MS;
+    const fps = hadText ? RETRO.TEXT.FPS : RETRO.ASCII.FPS;
+    if (capture) nextAt = Math.max(nextAt, now - FRAME_SLACK_MS) + 1000 / fps;
+  },
+
+  // true = il canvas e il livello TESTI di questo frame non arrivano a schermo
+  // (resta l'ultima compressione): i disegni pesanti si possono saltare.
+  skipFrame() {
+    return RETRO.ALL && shown !== null && !capture;
+  },
+
   // A fine draw()
   apply() {
     if (!RETRO.ALL) return;
     const ctx = drawingContext;
 
-    if (!busy) {
-      busy = true;
-      const A = asciiParams();
-      const T = RETRO.TEXT;
-      const jobs = [jpeg(shrink(ctx.canvas, smallAscii, A.SCALE), A.QUALITY)];
-      if (texts.used) jobs.push(jpeg(shrink(texts.g.elt, smallText, T.SCALE), T.QUALITY));
-      Promise.all(jobs)
-        .then(([a, t]) => {
-          whiten(a, outAscii);
-          a.close();
-          if (t) { whiten(t, outText); t.close(); }
-          shown = { text: Boolean(t) };
-        })
+    if (capture) {
+      jobs++;
+      const seq = ++lastSeq;
+      hadText = texts.used;
+      const T = textRetro();
+      const A = asciiParams(T);
+      const frames = [{ canvas: shrink(ctx.canvas, smallAscii, A.SCALE), quality: A.QUALITY }];
+      if (texts.used) frames.push({ canvas: shrink(texts.g.elt, smallText, T.SCALE), quality: T.QUALITY });
+      (workers ? encodeInWorkers(frames) : encodeHere(frames))
+        .then(([a, t]) => show(seq, a, t ?? null))
         .catch(() => {})
-        .finally(() => { busy = false; });
+        .finally(() => { jobs--; });
     }
 
     // Nei primissimi frame, prima della prima coppia, resta il canvas nitido.
     if (shown) {
-      cover(ctx, outAscii, 'copy');
-      if (shown.text) cover(ctx, outText, 'multiply');
+      cover(ctx, shown.ascii, 'copy');
+      if (shown.text) cover(ctx, shown.text, 'multiply');
     } else if (texts.used) {
       cover(ctx, texts.g.elt, 'multiply');
     }

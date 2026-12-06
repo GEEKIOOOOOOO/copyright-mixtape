@@ -188,6 +188,7 @@ function createTextPage(raw) {
     draw(app) {
       const { layer } = current(app);
       background(BG_COLOR);
+      if (RetroScreen.skipFrame()) return;
       const g = RetroScreen.textLayer() ?? p5.instance;
       g.push();
       useTextFont(layer.size, g);

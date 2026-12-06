@@ -9,7 +9,8 @@ import { PauseModel, PlayModel, iconRadius } from '../model.js';
 import { Particles, easeInOutCubic } from '../particles.js';
 import { Player } from '../player.js';
 import { createScroller } from '../scroller.js';
-import { RetroScreen, jpeg, whiten } from '../retro.js';
+import { RetroScreen } from '../retro.js';
+import { jpeg, whiten } from '../jpeg.js';
 
 const PROGRESS_COLS = 54;    // larghezza massima della barra, in caratteri ASCII
 const PROGRESS_ROWS = 4;     // bordo, due righe di barra, bordo

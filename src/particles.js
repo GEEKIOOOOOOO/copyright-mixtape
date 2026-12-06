@@ -11,6 +11,7 @@
 //   'fadein'   arrivo in più: nasce da una partenza vicina e compare
 
 import { ANIM, CHAR_COLOR } from './config.js';
+import { RetroScreen } from './retro.js';
 
 export function easeInOutCubic(t) {
   return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
@@ -199,6 +200,7 @@ export const Particles = {
   // Un solo glifo per cella (il più opaco): l'inchiostro non si accumula.
   // Passo della griglia e corpo vanno da quelli della partenza a quelli dell'arrivo.
   draw(t) {
+    if (RetroScreen.skipFrame()) return;
     const { from, to } = this;
     const cellW = lerp(from.cellW, to.cellW, t);
     const cellH = lerp(from.cellH, to.cellH, t);

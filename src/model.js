@@ -34,9 +34,16 @@ const C_R       = 126;
 const C_TUBE    = 27;
 const C_GAP     = 80;   // apertura della C, gradi
 
+// La C si costruisce una volta: rifarla vertice per vertice a ogni frame pesava.
+// buildGeometry fissa il fill corrente (DIFFUSE, da applyStudioLights).
+let cGeometry = null;
+
 export const CopyrightModel = makeModel(2 * (RING_R + RING_TUBE), pg => {
   pg.torus(RING_R, RING_TUBE, 60, 28);
-  arcTube(pg, C_R, C_TUBE, radians(C_GAP / 2), radians(360 - C_GAP / 2), 64, 24);
+  cGeometry ??= pg.buildGeometry(() => {
+    arcTube(pg, C_R, C_TUBE, radians(C_GAP / 2), radians(360 - C_GAP / 2), 64, 24);
+  });
+  pg.model(cGeometry);
 });
 
 // Icone del player. ICON_R = centro -> punta del triangolo: il raggio usato da layout e click.

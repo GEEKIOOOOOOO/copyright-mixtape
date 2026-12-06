@@ -55,14 +55,22 @@ export const PLAYER = {
 };
 
 // Effetto "video compresso" (retro.js). SCALE: risoluzione (1 = nitida). QUALITY: JPEG, 0-1.
+// FPS (solo ASCII e TEXT): immagini compresse al secondo, la cadenza dell'effetto.
 export const RETRO = {
   ALL: true,   // false = solo PLAYING, SELECTED e HOVER
-  ASCII:    { SCALE: 1.2,  QUALITY: 0.25 },   // ©, icone, barra, morph
-  TEXT:     { SCALE: 0.8,  QUALITY: 0.15 },   // pagine di testo
+  ASCII:    { SCALE: 1.2,  QUALITY: 0.25, FPS: 30 },   // ©, icone, barra, morph
+  TEXT:     { SCALE: 0.9,  QUALITY: 0.27, FPS: 60 },   // pagine di testo
+  TEXT_COMPACT: { SCALE: 0.95, QUALITY: 0.37 },        // pagine di testo, layout da telefono
   PLAYING:  { SCALE: 0.7,  QUALITY: 0.08 },   // traccia che suona
   SELECTED: { SCALE: 0.75, QUALITY: 0.1 },    // voce del menu della pagina aperta
   HOVER:    { SCALE: 0.55, QUALITY: 0.05 },   // voce del menu sotto il mouse
 };
+
+// SCALE e QUALITY delle pagine di testo. Da telefono il corpo è più piccolo ma i blocchi
+// JPEG no: con gli stessi valori l'effetto peserebbe di più.
+export function textRetro() {
+  return isCompact() ? RETRO.TEXT_COMPACT : RETRO.TEXT;
+}
 
 // Arte ASCII (ascii.js)
 export const ASCII = {

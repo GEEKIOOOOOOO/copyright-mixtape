@@ -104,6 +104,7 @@ function draw() {
   // Limite: primo frame e ritorno da una scheda in background
   const dt = min(deltaTime, 100) / 1000;
   App.state.update(App, dt);
+  RetroScreen.beginFrame();
   App.state.draw(App);
   RetroScreen.apply();
 }
